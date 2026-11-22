@@ -83,6 +83,7 @@ down: ## stop everything (keeps volumes)
 	$(DC) --profile full --profile tools down --remove-orphans
 
 nuke: ## stop everything AND delete volumes + lake + state
+	-$(DC) run --rm --no-deps --user 0 --entrypoint sh spark -c 'rm -rf /tmp/.ivy2/* /opt/lab/lake/*'  # files owned by the spark uid
 	$(DC) --profile full --profile tools down -v --remove-orphans
 	rm -rf lake/* lab_state/*.db lab_state/*.json lab_state/exports
 
