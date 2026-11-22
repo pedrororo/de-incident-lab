@@ -1,0 +1,23 @@
+[project]
+name = "de-incident-lab"
+version = "0.1.0"
+description = "Break-it-on-purpose data engineering incident lab (Kafka, Airflow, Glue, EMR/Spark, data modeling)"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+runtime = ["confluent-kafka>=2.5", "boto3>=1.34"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = [".venv", "lake", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

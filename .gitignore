@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+lab_state/*.json
+lab_state/*.db
+lake/*
+!lake/.gitkeep
+data/*
+!data/.gitkeep
+.env
+aws/terraform/.terraform/
+aws/terraform/*.tfstate*
+aws/terraform/*.tfvars
