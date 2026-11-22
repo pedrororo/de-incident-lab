@@ -1,4 +1,4 @@
-"""Tiny S3 helper for MinIO (or real S3 when S3_ENDPOINT is unset)."""
+"""Tiny S3 helper for the local S3 store (SeaweedFS) (or real S3 when S3_ENDPOINT is unset)."""
 
 from __future__ import annotations
 
@@ -32,3 +32,33 @@ def list_objects(prefix: str, bucket: str = BUCKET) -> list[dict]:
             out.append({"key": o["Key"], "size": o["Size"],
                         "last_modified": o["LastModified"].strftime("%Y-%m-%dT%H:%M:%S")})
     return out
+
+
+def ensure_bucket(bucket: str = BUCKET) -> None:
+    c = client()
+    if bucket not in {b["Name"] for b in c.list_buckets().get("Buckets", [])}:
+        c.create_bucket(Bucket=bucket)
+
+
+def main() -> None:
+    """``python -m incident_lab.runtime.lake_s3 init | files PREFIX``"""
+    import sys
+
+    from ..compaction import small_file_report
+
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "init"
+    if cmd == "init":
+        ensure_bucket()
+        print(f"bucket s3://{BUCKET} ready")
+    elif cmd == "files":
+        prefix = sys.argv[2] if len(sys.argv) > 2 else ""
+        objs = [o for o in list_objects(prefix) if not o["key"].endswith(("_SUCCESS", ".crc"))]
+        for o in objs[:20]:
+            print(f"{o['size']:>12}  {o['last_modified']}  {o['key']}")
+        if len(objs) > 20:
+            print(f"... {len(objs) - 20} more")
+        print(small_file_report(objs))
+
+
+if __name__ == "__main__":
+    main()

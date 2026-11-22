@@ -33,7 +33,7 @@ def test_01_sqlite_upsert_is_replay_safe(events):
     dedup.write_events(conn, events[:10], idempotent=True)  # stale old versions
     rows, distinct = conn.execute("SELECT COUNT(*), COUNT(DISTINCT job_id) FROM job_postings").fetchone()
     assert rows == distinct
-    assert conn.execute("SELECT MIN(seq) FROM job_postings").fetchone()[0] == 2  # newest wins
+    assert conn.execute("SELECT MIN(seq) FROM job_postings").fetchone()[0] == 3  # newest wins
 
 
 # --- 02 lag / rebalance storm ---------------------------------------------------------

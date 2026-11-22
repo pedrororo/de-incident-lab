@@ -1,1 +1,1 @@
-"""Runtime components that need Docker services (Kafka, MinIO).  Not imported by tests."""
+"""Runtime components that need Docker services (Kafka, S3 lake).  Not imported by tests."""

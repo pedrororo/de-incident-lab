@@ -19,6 +19,7 @@ from ..schema import to_v2_salary
 
 
 def build_events(n: int, seed: int) -> list[tuple[bytes | None, bytes | None]]:
+    """(key, value) pairs in emission order."""
     skew = flags.is_broken("05") or flags.is_broken("12")
     jobs = generate_jobs(n, seed, hot_source="linkedin" if skew else None,
                          hot_share=0.6 if skew else 0.0)
@@ -30,8 +31,7 @@ def build_events(n: int, seed: int) -> list[tuple[bytes | None, bytes | None]]:
             ev["payload"]["salary"] = to_v2_salary(ev["payload"]["salary"]) or {
                 "min": 0, "max": 0, "currency": "BRL", "period": "month"}
             ev["payload"]["seniority"] = rng.choice(["junior", "pleno", "senior"])
-        key = None if flags.is_broken("05") else ev["key"].encode()
-        out.append((key, encode(ev)))
+        out.append((ev["key"].encode(), encode(ev)))
     if flags.is_broken("03"):
         for pos, bad in ((len(out) // 3, b"\xff\xfe not json"),
                          (len(out) // 2, b'{"event_id": "trunc'), (2 * len(out) // 3, None)):
@@ -52,8 +52,13 @@ def main() -> None:
         "partitioner": "murmur2_random",  # same partition as Java clients for the same key
     })
     events = build_events(a.n, a.seed)
+    rng = random.Random(a.seed)
     for key, value in events:
-        p.produce(TOPIC, key=key, value=value)
+        if flags.is_broken("05"):
+            # the "fix" for the hot linkedin partition: spray records over all partitions
+            p.produce(TOPIC, value=value, partition=rng.randrange(6))
+        else:
+            p.produce(TOPIC, key=key, value=value)
         p.poll(0)
     p.flush(30)
     print(f"produced {len(events)} messages to {TOPIC} (broken: {sorted(flags.load())})")

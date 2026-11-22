@@ -1,0 +1,6 @@
+.venv
+.git
+lake
+data
+lab_state
+aws

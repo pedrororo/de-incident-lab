@@ -1,0 +1,15 @@
+# Optional override: lets the Airflow DAG launch the glue/spark containers with
+# DockerOperator (the local stand-in for GlueJobOperator / EmrServerlessStartJobRunOperator).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dockerop.yml --profile airflow up -d
+#
+# SECURITY: mounting the Docker socket gives the Airflow container root-equivalent access to
+# your machine.  Fine for a throwaway local lab, never for anything shared.
+services:
+  airflow:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-0}"
+    environment:
+      LAB_DOCKER_TASKS: "1"

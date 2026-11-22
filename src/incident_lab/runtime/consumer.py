@@ -1,4 +1,4 @@
-"""Consume ``job-postings-raw`` -> SQLite serving table (+ bronze JSONL on MinIO, + DLQ).
+"""Consume ``job-postings-raw`` -> SQLite serving table (+ bronze JSONL on the S3 lake, + DLQ).
 
 Delivery semantics: manual commit *after* the sink write = at-least-once.  Correctness
 comes from the idempotent sink (dedup by posting id, newest ``seq`` wins).
@@ -47,7 +47,7 @@ def main() -> None:
     ap.add_argument("--crash-after", type=int, default=None,
                     help="hard-exit after N messages written but NOT committed")
     ap.add_argument("--idle-seconds", type=float, default=10)
-    ap.add_argument("--bronze", action="store_true", help="also land raw JSONL to MinIO")
+    ap.add_argument("--bronze", action="store_true", help="also land raw JSONL to the S3 lake")
     a = ap.parse_args()
 
     slow = flags.is_broken("02")
@@ -60,24 +60,35 @@ def main() -> None:
         "max.poll.interval.ms": 7000 if slow else 300000,
     }
     consumer = Consumer(conf)
-    consumer.subscribe([TOPIC], on_assign=lambda c, ps: print("assigned", [p.partition for p in ps]),
-                       on_revoke=lambda c, ps: print("REVOKED (rebalance)", [p.partition for p in ps]))
+    assigned = []
+
+    def on_assign(c, ps):
+        assigned.append(time.time())
+        print("assigned", [p.partition for p in ps])
+
+    consumer.subscribe([TOPIC], on_assign=on_assign,
+                       on_revoke=lambda c, ps: print("REVOKED", [p.partition for p in ps]))
     dlq = Producer({"bootstrap.servers": conf["bootstrap.servers"]})
     idempotent = not flags.is_broken("01")
     conn = sqlite3.connect(sink_path(idempotent))
     create_table(conn, idempotent)
 
-    written, last_msg, consumed = 0, time.time(), []
+    written, last_msg, consumed, started = 0, time.time(), [], time.time()
     bronze: dict[str, list[str]] = defaultdict(list)
-    while time.time() - last_msg < a.idle_seconds:
+    # stop after idle_seconds without messages - but only once we own partitions (after a crash
+    # the old member holds them until session.timeout.ms expires: up to 45 s with defaults)
+    while time.time() - started < 180:
         msgs = consumer.consume(num_messages=500, timeout=1.0)
         if not msgs:
+            if assigned and time.time() - max(last_msg, assigned[-1]) > a.idle_seconds:
+                break
             continue
         last_msg = time.time()
         batch = []
         for m in msgs:
-            if m.error():
-                raise KafkaException(m.error())
+            if m.error():  # e.g. _MAX_POLL_EXCEEDED: we were kicked out of the group
+                print("consumer error:", m.error())
+                continue
             if slow:
                 time.sleep(0.05)  # "enrichment call" per record
             if flags.is_broken("03"):

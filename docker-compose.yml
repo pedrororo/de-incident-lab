@@ -1,0 +1,180 @@
+# de-incident-lab - everything local and free.  Never run the whole thing unless you have
+# >= 12 GB free RAM.  Use profiles (see README "Memory profiles"):
+#   make up-kafka    -> kafka + s3                        (~1.2 GB)
+#   make up-airflow  -> postgres + airflow (+ s3)         (~2.5 GB)
+#   make up-lake     -> s3 (lake) only; glue/spark run on demand (~0.3 GB + job)
+# On-demand containers (profile "tools", started by `docker compose run --rm ...`):
+#   app (producer/consumer/CLI), glue (Glue 4.0 libs), spark (EMR stand-in)
+
+x-lake-env: &lake-env
+  S3_ENDPOINT: http://s3:8333
+  AWS_ACCESS_KEY_ID: ${LAKE_ACCESS_KEY:-labadmin}
+  AWS_SECRET_ACCESS_KEY: ${LAKE_SECRET_KEY:-labadmin-local-only}
+  AWS_REGION: us-east-1
+  LAKE_BUCKET: lake
+
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    profiles: [kafka, full]
+    hostname: kafka
+    ports: ["29092:29092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    mem_limit: 900m
+
+  # S3-compatible object store = the data lake (bucket "lake").  SeaweedFS instead of MinIO:
+  # MinIO community images are no longer pullable from Docker Hub/quay (checked 2026-11).
+  # No identities configured => auth disabled, any key pair works (local only!).
+  s3:
+    image: chrislusf/seaweedfs:3.80
+    profiles: [kafka, airflow, lake, full]
+    command: server -dir=/data -s3 -s3.port=8333 -master.volumeSizeLimitMB=64 -volume.max=50 -ip.bind=0.0.0.0
+    ports: ["8333:8333"]
+    volumes: [s3-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/ >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      retries: 20
+    mem_limit: 384m
+
+  # Python producer / consumer / CLI.  `docker compose run --rm app python -m ...`
+  app:
+    build: {context: ., dockerfile: docker/app.Dockerfile}
+    image: de-incident-lab-app:local
+    profiles: [tools]
+    user: "${LAB_UID:-1000}:0"
+    environment:
+      <<: *lake-env
+      KAFKA_BOOTSTRAP: kafka:9092
+      PYTHONPATH: /lab/src
+      LAB_STATE_DIR: /lab/lab_state
+    volumes:
+      - ./src:/lab/src:ro
+      - ./models:/lab/models:ro
+      - ./queries:/lab/queries:ro
+      - ./lab_state:/lab/lab_state
+      - ./data:/lab/data
+    mem_limit: 512m
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: [airflow, full]
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-lab.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+    mem_limit: 256m
+
+  airflow-init:
+    <<: &airflow-common
+      image: apache/airflow:2.10.3-python3.11
+      profiles: [airflow, full]
+      user: "${AIRFLOW_UID:-50000}:0"
+      environment: &airflow-env
+        <<: *lake-env
+        AIRFLOW__CORE__EXECUTOR: LocalExecutor
+        AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+        AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+        AIRFLOW__CORE__PARALLELISM: "8"
+        AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+        AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "15"
+        AIRFLOW__WEBSERVER__WORKERS: "1"
+        AIRFLOW_CONN_LAB_PG: postgresql://lab:lab@postgres:5432/lab
+        PYTHONPATH: /opt/lab/src
+        LAB_STATE_DIR: /opt/lab/lab_state
+        LAB_TARGET: ${LAB_TARGET:-local}
+        LAB_HOST_DIR: ${PWD}
+      volumes:
+        - ./dags:/opt/airflow/dags:ro
+        - ./src:/opt/lab/src:ro
+        - ./models:/opt/lab/models:ro
+        - ./lab_state:/opt/lab/lab_state
+        - ./data:/opt/lab/data:ro
+      depends_on:
+        postgres: {condition: service_healthy}
+    command: version
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-airflow}
+
+  airflow:
+    <<: *airflow-common
+    # one container for scheduler + webserver keeps RAM low (LocalExecutor runs tasks here)
+    command: ["bash", "-c", "airflow scheduler & exec airflow webserver"]
+    ports: ["8080:8080"]
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+    mem_limit: 2g
+
+  # Glue 4.0 libraries (Spark 3.3, Python 3.10, awsglue, DynamicFrames).  ~5 GB image!
+  glue:
+    image: amazon/aws-glue-libs:glue_libs_4.0.0_image_01
+    profiles: [tools]
+    environment:
+      <<: *lake-env
+      DISABLE_SSL: "true"
+      LAB_SRC: /home/glue_user/workspace/src
+      LAB_STATE_DIR: /home/glue_user/workspace/lab_state
+      LAKE_ROOT: ${GLUE_LAKE_ROOT:-s3a://lake}
+    volumes:
+      - ./glue_jobs:/home/glue_user/workspace/glue_jobs:ro
+      - ./src:/home/glue_user/workspace/src:ro
+      - ./lab_state:/home/glue_user/workspace/lab_state:ro
+      - ./lake:/home/glue_user/workspace/lake
+    ports: ["4041:4040"]
+    mem_limit: 3g
+
+  # EMR stand-in: plain Apache Spark 3.5 (EMR 7.x ships Spark 3.5).
+  spark:
+    image: apache/spark:3.5.3-python3
+    profiles: [tools]
+    user: "${LAB_UID:-1000}:0"
+    environment:
+      <<: *lake-env
+      HOME: /tmp
+      LAB_SRC: /opt/lab/src
+      LAB_STATE_DIR: /opt/lab/lab_state
+      LAKE_ROOT: ${SPARK_LAKE_ROOT:-s3a://lake}
+    volumes:
+      - ./spark_jobs:/opt/lab/spark_jobs:ro
+      - ./src:/opt/lab/src:ro
+      - ./lab_state:/opt/lab/lab_state
+      - ./lake:/opt/lab/lake
+      - ivy-cache:/tmp/.ivy2
+    ports: ["4040:4040"]
+    mem_limit: 2500m
+
+volumes:
+  s3-data:
+  pg-data:
+  ivy-cache:

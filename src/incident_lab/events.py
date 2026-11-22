@@ -33,12 +33,15 @@ def make_event(job: dict, event_type: str, seq: int, emitted_at: str, version: i
 
 
 def events_for_jobs(jobs: list[dict]) -> list[dict]:
-    """One created + one updated (last_seen moves) event per job, ordered by time."""
+    """Per job: created (seq 1), a quick recruiter edit 2 min later for 1/3 of jobs (seq 2),
+    and a last-seen update (seq 3).  Globally ordered by emitted_at."""
     events = []
     for job in jobs:
         events.append(make_event(job, "job_created", 1, job["first_seen_at"]))
-        updated = dict(job)
-        events.append(make_event(updated, "job_updated", 2, job["last_seen_at"]))
+        if int(job["job_id"], 16) % 3 == 0:
+            edited = dict(job, title=job["title"] + " (Remote OK)")
+            events.append(make_event(edited, "job_updated", 2, shift_iso(job["first_seen_at"], minutes=2)))
+        events.append(make_event(dict(job), "job_updated", 3, job["last_seen_at"]))
     events.sort(key=lambda e: (e["emitted_at"], e["event_id"]))
     return events
 
