@@ -1,5 +1,7 @@
 """Shared SparkSession builder for the EMR stand-in jobs."""
 
+from __future__ import annotations
+
 import os
 import sys
 
@@ -9,7 +11,9 @@ from pyspark.sql import SparkSession  # noqa: E402
 
 
 def session(app: str, extra: dict | None = None) -> SparkSession:
-    b = SparkSession.builder.appName(app)
+    # Python workers are separate processes: they need incident_lab on their path too
+    worker_path = ":".join([os.environ.get("LAB_SRC", "/opt/lab/src"), os.path.dirname(__file__)])
+    b = SparkSession.builder.appName(app).config("spark.executorEnv.PYTHONPATH", worker_path)
     if os.environ.get("S3_ENDPOINT"):
         # On EMR you would use s3:// (EMRFS) with an instance profile instead of keys.
         b = (b.config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])

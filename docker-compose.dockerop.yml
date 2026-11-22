@@ -1,5 +1,5 @@
 # Optional override: lets the Airflow DAG launch the glue/spark containers with
-# DockerOperator (the local stand-in for GlueJobOperator / EmrServerlessStartJobRunOperator).
+# DockerOperator (the local stand-in for GlueJobOperator / EmrServerlessStartJobOperator).
 #
 #   docker compose -f docker-compose.yml -f docker-compose.dockerop.yml --profile airflow up -d
 #

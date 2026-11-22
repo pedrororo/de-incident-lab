@@ -20,6 +20,7 @@ from awsglue.context import GlueContext  # noqa: E402
 from awsglue.dynamicframe import DynamicFrame  # noqa: E402
 from awsglue.job import Job  # noqa: E402
 from awsglue.utils import getResolvedOptions  # noqa: E402
+from pyspark.conf import SparkConf  # noqa: E402
 from pyspark.context import SparkContext  # noqa: E402
 from pyspark.sql import Window  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
@@ -57,7 +58,10 @@ def main():
     opts = ["JOB_NAME"] + (["LAKE_ROOT"] if "--LAKE_ROOT" in sys.argv else [])
     args = getResolvedOptions(sys.argv, opts)  # on AWS: --LAKE_ROOT s3://<bucket> (job default arg)
     lake = args.get("LAKE_ROOT") or os.environ.get("LAKE_ROOT", "s3a://lake")
-    sc = SparkContext()
+    # Python workers are separate processes: ship incident_lab's path to them (on AWS use
+    # --extra-py-files instead, see aws/terraform/glue.tf)
+    sc = SparkContext(conf=SparkConf().set(
+        "spark.executorEnv.PYTHONPATH", os.environ.get("LAB_SRC", "/home/glue_user/workspace/src")))
     hconf = sc._jsc.hadoopConfiguration()
     if os.environ.get("S3_ENDPOINT"):
         hconf.set("fs.s3a.endpoint", os.environ["S3_ENDPOINT"])

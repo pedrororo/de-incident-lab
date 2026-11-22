@@ -12,7 +12,7 @@ Cost by job: the long gold and backfill jobs dominate; their DPU-hours vs equiva
 
 Keep Glue for short, bursty, catalog/bookmark-driven ETL (bronze->silver); run heavy/long jobs
 with custom libraries on EMR Serverless (or EMR on EC2 with spot for big backfills). Orchestrate
-both from Airflow (`GlueJobOperator`, `EmrServerlessStartJobRunOperator`). See `docs/glue_vs_emr.md`.
+both from Airflow (`GlueJobOperator`, `EmrServerlessStartJobOperator`). See `docs/glue_vs_emr.md`.
 
 ## 4. Validate
 

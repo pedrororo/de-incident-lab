@@ -6,6 +6,7 @@ DC := docker compose
 export AIRFLOW_UID ?= $(shell id -u)
 export LAB_UID ?= $(shell id -u)
 N ?= 500
+AMPLIFY ?= 50
 
 SPARK_PKGS := org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,org.apache.hadoop:hadoop-aws:3.3.4
 SPARK_SUBMIT := /opt/spark/bin/spark-submit --master local[2] --driver-memory 1g \
@@ -36,7 +37,7 @@ check: lint test ## lint + tests + compose validation
 	$(DC) config -q && echo "docker compose config OK"
 
 prep: ## create writable bind-mount dirs
-	@mkdir -p lake data lab_state/exports && chmod -R a+rwX lake data lab_state 2>/dev/null || true
+	@mkdir -p lake data lab_state/exports .cache/ivy2 && chmod -R a+rwX lake data lab_state .cache 2>/dev/null || true
 
 gen: prep ## write data/jobs.jsonl (N postings, deterministic)
 	$(LAB) gen --n $(N) --out data/jobs.jsonl
@@ -135,7 +136,7 @@ airflow-dags: ## list DAGs + import errors
 	$(DC) exec airflow airflow dags list-import-errors; $(DC) exec airflow airflow dags list
 
 # ---------- Lake: Glue + EMR stand-ins ------------------------------------------------
-lake-init: ## create the s3://lake bucket on the local S3 (SeaweedFS)
+lake-init: ## create the s3://lake bucket on the local MinIO
 	$(DC) run --rm app python -m incident_lab.runtime.lake_s3 init
 
 lake-files: ## list lake files + small-file report (PREFIX=silver/)
@@ -152,7 +153,7 @@ silver-count: ## rows vs distinct postings in silver (DuckDB)
 	$(DC) run --rm app python -c "from incident_lab.runtime.query import connect; print(connect().sql(\"select count(*) rows, count(distinct source||job_id) postings from read_parquet('s3://lake/silver/job_postings/*/*.parquet')\"))"
 
 spark-gold: ## EMR stand-in: silver -> gold (UI on http://localhost:4040)
-	$(DC) run --rm --service-ports spark $(SPARK_SUBMIT) /opt/lab/spark_jobs/gold_skills.py
+	$(DC) run --rm --service-ports spark $(SPARK_SUBMIT) /opt/lab/spark_jobs/gold_skills.py --amplify $(AMPLIFY)
 
 query: ## Athena stand-in: DuckDB over the lake
 	$(DC) run --rm app python -m incident_lab.runtime.query /lab/queries/gold_examples.sql

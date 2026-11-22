@@ -17,7 +17,7 @@ partitions, and `MSCK REPAIR`/crawls time out. Queries filtering by day scan eve
 
 ```bash
 make break-13 && make spark-gold
-make lake-files PREFIX=gold/postings_by_day/
+make lake-files PREFIX=gold/postings_by_day/   # reference run: 989 partitions vs 30 after the fix
 ```
 
 `make reset-13` applies the reference fix (turns the switch off). Try to diagnose with the real

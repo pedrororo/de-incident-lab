@@ -8,7 +8,7 @@ LAB_TARGET=local (default): Glue/EMR steps run as local containers through Docke
 when the docker-socket override is enabled (LAB_DOCKER_TASKS=1, see docker-compose.dockerop.yml);
 otherwise they are no-op gates and you run ``make spark-stream glue-silver spark-gold`` yourself.
 LAB_TARGET=aws: the same DAG uses GlueCrawlerOperator / GlueJobOperator /
-EmrServerlessStartJobRunOperator / AthenaOperator against resources from aws/terraform.
+EmrServerlessStartJobOperator / AthenaOperator against resources from aws/terraform.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def _local_container(task_id: str, image: str, make_target: str, mounts: list[tu
 
 def _aws_tasks():
     from airflow.providers.amazon.aws.operators.athena import AthenaOperator
-    from airflow.providers.amazon.aws.operators.emr import EmrServerlessStartJobRunOperator
+    from airflow.providers.amazon.aws.operators.emr import EmrServerlessStartJobOperator
     from airflow.providers.amazon.aws.operators.glue import GlueJobOperator
     from airflow.providers.amazon.aws.operators.glue_crawler import GlueCrawlerOperator
 
@@ -65,7 +65,7 @@ def _aws_tasks():
     silver = GlueJobOperator(
         task_id="glue_bronze_to_silver", job_name="de-incident-lab-bronze-to-silver",
         script_args={"--job-bookmark-option": "job-bookmark-enable"}, wait_for_completion=True)
-    gold = EmrServerlessStartJobRunOperator(
+    gold = EmrServerlessStartJobOperator(
         task_id="emr_gold_skills",
         application_id=os.environ["LAB_EMR_APP_ID"],
         execution_role_arn=os.environ["LAB_EMR_ROLE_ARN"],

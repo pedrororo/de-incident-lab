@@ -37,7 +37,7 @@ max 8 vCPU / 32 GB, auto-stop after 5 idle minutes), IAM roles, the budget.
 export $(terraform output -raw airflow_env)
 LAB_TARGET=aws make up-airflow        # DAG jobs_lakehouse_daily now uses
                                       # GlueCrawlerOperator -> GlueJobOperator ->
-                                      # EmrServerlessStartJobRunOperator -> AthenaOperator
+                                      # EmrServerlessStartJobOperator -> AthenaOperator
 ```
 
 Bronze input on AWS: run the local Kafka + `make consume-bronze` with `S3_ENDPOINT=` unset and AWS

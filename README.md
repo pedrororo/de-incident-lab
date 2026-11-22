@@ -27,7 +27,7 @@ flowchart LR
         C --> SQL[("SQLite serving<br/>table")]
     end
     K -->|"Structured Streaming<br/>availableNow + checkpoint"| SS["spark: stream_to_bronze.py<br/>(EMR stand-in)"]
-    SS --> B[("S3 lake (SeaweedFS)<br/>bronze/ raw JSON")]
+    SS --> B[("S3 lake (MinIO)<br/>bronze/ raw JSON")]
     subgraph af["profile: airflow - DAG jobs_lakehouse_daily"]
         CR["crawl_bronze<br/>(Glue crawler)"] --> G["glue: bronze_to_silver.py<br/>DynamicFrames, bookmarks"]
         G --> E["spark: gold_skills.py<br/>(EMR job)"]
@@ -45,7 +45,7 @@ flowchart LR
 | Real AWS | Local stand-in | Notes |
 |---|---|---|
 | MSK / Kafka | `apache/kafka:3.8.0` KRaft, single broker | real CLI tools: `kafka-consumer-groups.sh`, `kafka-get-offsets.sh` |
-| S3 | SeaweedFS S3 gateway (`chrislusf/seaweedfs:3.80`) | MinIO community images are no longer pullable (checked while building this) |
+| S3 | MinIO (`bitnamilegacy/minio:2024.12.18`), console on :9001 | the official `minio/minio` images are no longer pullable; the archived Bitnami build is |
 | Glue job | `amazon/aws-glue-libs:glue_libs_4.0.0_image_01` | real awsglue libs; Catalog/crawlers/bookmark persistence **not** available, see [docs/glue_vs_emr.md](docs/glue_vs_emr.md) |
 | EMR (Serverless) | `apache/spark:3.5.3-python3`, `local[2]` | EMR 7.x = Spark 3.5; concept map in [docs/glue_vs_emr.md](docs/glue_vs_emr.md) |
 | MWAA | `apache/airflow:2.10.3` LocalExecutor + Postgres 16 | one container runs scheduler + webserver |
@@ -58,7 +58,7 @@ salary` + `skills`). Fictional companies, no personal data, same seed = same byt
 ## Quick start
 
 ```bash
-make dev && make test          # 100+ guardrail tests, no Docker, < 2 s
+make dev && make test          # 96 guardrail tests, no Docker, < 2 s
 make list                      # the incident catalogue
 make model-report cost-report  # incidents 14-19 need no containers at all
 
@@ -77,7 +77,7 @@ only - see `.env.example`). Glue/Spark jobs run on demand: `make spark-stream`, 
 | Profile / command | Services | Approx. RAM | Images to pull |
 |---|---|---|---|
 | `make test`, `make model-report`, `make cost-report` | none | ~50 MB | none |
-| `make up-kafka` | kafka, s3 (+ app on demand) | ~1.2 GB | kafka 380 MB, seaweedfs 130 MB, app build 230 MB |
+| `make up-kafka` | kafka, s3 (+ app on demand) | ~1.2 GB | kafka 380 MB, minio 290 MB, app build 230 MB |
 | `make up-airflow` | postgres, airflow, s3 | ~2.5 GB | airflow ~1.5 GB |
 | `make up-lake` + `make glue-silver` | s3 + glue (on demand) | ~3.5 GB | glue **~5 GB** |
 | `make up-lake` + `make spark-gold` | s3 + spark (on demand) | ~2.8 GB | spark ~1 GB (+ ~300 MB jars on first run) |
@@ -124,6 +124,25 @@ at-least-once** (01, 03, Spark checkpoint in `stream_to_bronze.py`), **schema ev
 5. The guardrail lives in `tests/` and runs without Docker. `make reset-NN` restores the reference fix.
 6. Fill the postmortem template; practise the STAR answer from `docs/interview_map.md`.
 
+## Suggested 2-week practice order (~1.5 h/day)
+
+| Day | Do | Why first |
+|---|---|---|
+| 1 | `make test`, read `docs/data_model.md`; incidents 15, 16 | no Docker; grain/keys come up in every interview |
+| 2 | 17, 18, 19 (SCD2, OBT vs star, 1NF) | finishes the modeling track |
+| 3 | `make up-kafka`; 01 duplicate delivery | the exactly-once question is the most asked Kafka topic |
+| 4 | 03 poison pill + 04 schema drift (incl. `make replay`) | DLQ + schema evolution, builds on 01 |
+| 5 | 02 rebalance storm + 05 skew/ordering | consumer-group internals, partition keys |
+| 6 | 07 idempotent rerun + 06 catchup (`make up-airflow`) | idempotency is the backbone of backfills |
+| 7 | 09 timezone + 08 pool starvation; write 3 postmortems | Brazil-specific BRT story; rest day buffer |
+| 8 | `make spark-stream`, 13 wrong partitioning | streaming checkpoint + lake layout |
+| 9 | 12 skew + OOM with the Spark UI | the classic Spark deep-dive question |
+| 10 | 10 bookmarks + 11 small files (Glue image, or read + pytest if RAM is short) | Glue specifics recruiters ask for |
+| 11 | 14 Glue vs EMR + `docs/glue_vs_emr.md` | the "why both?" trade-off answer |
+| 12 | Run `jobs_lakehouse_daily` end to end; explain the architecture diagram aloud | system-design round |
+| 13 | Optional `aws/` on a sandbox account (budget alarm first, destroy same day) | real console screenshots for stories |
+| 14 | Mock interview from `docs/interview_map.md`: 90 s per STAR, EN + PT | delivery |
+
 ## Repository layout
 
 ```
@@ -146,9 +165,9 @@ Kept honest on purpose:
 
 | What | Status |
 |---|---|
-| `pytest` (all pure-Python guardrails) | passes locally, no Docker |
-| `ruff check .` | clean |
-| `docker compose config` (+ dockerop override) | valid |
-| Kafka profile end to end (produce, consume, crash/replay 01, rebalance storm 02, DLQ 03, drift 04, skew/ordering 05) | run on the author's laptop |
-| Airflow DAG parsing | see commit history / README of each DAG |
-| Glue job, Spark jobs, DockerOperator path, Terraform | written to spec, **not executed** here (image size / no AWS) |
+| `pytest` (96 pure-Python guardrails) + `ruff check .` | pass, no Docker |
+| `docker compose config` (+ `docker-compose.dockerop.yml` override) | valid |
+| Kafka profile: produce/consume, 01 crash+replay (1000 events -> 1500 rows in the append sink, 500 in the upsert sink), 02 rebalance storm (8 `MAXPOLL` evictions, lag left behind), 03 DLQ with headers, 04 drift to DLQ, 05 spray partitioning (608 ordering violations -> 0) | executed locally |
+| Spark: `stream_to_bronze.py` Kafka -> MinIO (s3a, checkpoint), `gold_skills.py` fixed / 12 (OOM at `AMPLIFY=100`) / 13 (989 vs 30 partitions); DuckDB `make query` over MinIO | executed locally (silver built by a throwaway Spark shim, not by the Glue job) |
+| Airflow: all DAGs parse in `apache/airflow:2.10.3` (local, broken-flag, docker-operator and `LAB_TARGET=aws` modes); `dags test` for 07 (186 vs 93 rows, fixed -> 93) and 09 (03:00 vs 06:00 BRT) | executed locally |
+| Glue job in the Glue 4.0 image, 06/08 in a live scheduler, DockerOperator path, Terraform | **not executed** (5 GB image / needs a live scheduler / no Terraform or AWS here) |

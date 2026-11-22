@@ -11,8 +11,10 @@ def connect():
     import duckdb
 
     con = duckdb.connect()
+    if os.path.isdir("/opt/duckdb_ext"):  # pre-installed in docker/app.Dockerfile
+        con.execute("SET extension_directory='/opt/duckdb_ext'")
     con.execute("INSTALL httpfs; LOAD httpfs;")
-    endpoint = urlparse(os.environ.get("S3_ENDPOINT", "http://s3:8333"))
+    endpoint = urlparse(os.environ.get("S3_ENDPOINT", "http://s3:9000"))
     con.execute(f"SET s3_endpoint='{endpoint.netloc}'")
     con.execute(f"SET s3_use_ssl={'true' if endpoint.scheme == 'https' else 'false'}")
     con.execute("SET s3_url_style='path'")

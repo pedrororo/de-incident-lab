@@ -20,7 +20,8 @@ Adding nodes did not help.
 ```bash
 make up-kafka && make break-12 && make produce N=3000   # 60% linkedin
 make spark-stream && make glue-silver
-make spark-gold          # AMPLIFY=50 by default; raise if your laptop survives
+make spark-gold AMPLIFY=100   # reference run: OutOfMemoryError in ~35 s (1 GB driver)
+make reset-12 && make spark-gold AMPLIFY=100   # same data, completes in ~40 s
 # open http://localhost:4040 while it runs
 ```
 

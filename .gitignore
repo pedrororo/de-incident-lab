@@ -13,3 +13,4 @@ data/*
 aws/terraform/.terraform/
 aws/terraform/*.tfstate*
 aws/terraform/*.tfvars
+.cache/

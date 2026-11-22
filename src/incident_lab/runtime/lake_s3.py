@@ -1,4 +1,4 @@
-"""Tiny S3 helper for the local S3 store (SeaweedFS) (or real S3 when S3_ENDPOINT is unset)."""
+"""Tiny S3 helper for the local MinIO (or real S3 when S3_ENDPOINT is unset)."""
 
 from __future__ import annotations
 

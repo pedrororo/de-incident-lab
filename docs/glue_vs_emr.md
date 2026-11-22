@@ -10,9 +10,12 @@
 | Weak spots | less tuning control, startup per run, libs via `--additional-python-modules`, cost for long heavy jobs | more knobs, IAM/VPC/logs set-up, you own job packaging |
 | In this pipeline | `bronze -> silver`: short, incremental (bookmarks), catalog-centric | `stream_to_bronze` (Structured Streaming) and `gold_skills` (NLP skill extraction, big joins, backfills) |
 
+Naming gotcha: the Amazon provider operator is `EmrServerlessStartJobOperator` (there is no
+`...StartJobRunOperator`, even though the API call is `StartJobRun`).
+
 Interview one-liner: *"Glue for light, catalog-driven, incremental ETL with zero ops; EMR for heavy
 or long Spark with custom libraries and tuning, where its per-vCPU price and spot pay off. Airflow
-orchestrates both (GlueJobOperator, EmrServerlessStartJobRunOperator)."*
+orchestrates both (GlueJobOperator, EmrServerlessStartJobOperator)."*
 
 ## Glue: local image vs real Glue (the gaps)
 
@@ -26,7 +29,7 @@ DynamicFrame, GlueContext, transforms, Spark 3.3, Python 3.10). It does **not** 
 | Job bookmarks persistence | `job.init/commit` run but state is not persisted | `incident_lab.bookmarks` emulates the documented S3 semantics, state in `s3://lake/_bookmarks/` |
 | Worker types / autoscaling / DPU billing | no | `incident_lab.cost` models it |
 | Glue Data Quality (DQDL), Glue Studio, Flex | no | `incident_lab.quality` + the Airflow `data_quality` task |
-| `s3://` (EMRFS-like) paths | use `s3a://` + endpoint config | local S3 (SeaweedFS) |
+| `s3://` (EMRFS-like) paths | use `s3a://` + endpoint config | local MinIO |
 
 Note: the Glue image is ~5 GB and needs ~3 GB RAM. Run it alone (`make up-lake`, then `make glue-silver`).
 If `s3a://` fails inside the image (missing hadoop-aws jars in some image builds), run with the
@@ -37,7 +40,7 @@ bind-mounted lake instead: `GLUE_LAKE_ROOT=file:///home/glue_user/workspace/lake
 
 | Local | EMR on EC2 | EMR Serverless |
 |---|---|---|
-| `docker compose run spark spark-submit ...` | a **step** (`aws emr add-steps`, `EmrAddStepsOperator`) on a running cluster | a **job run** (`start-job-run`, `EmrServerlessStartJobRunOperator`) on an application |
+| `docker compose run spark spark-submit ...` | a **step** (`aws emr add-steps`, `EmrAddStepsOperator`) on a running cluster | a **job run** (`start-job-run`, `EmrServerlessStartJobOperator`) on an application |
 | `--master local[2] --driver-memory 1g` | primary/core/task **instance groups or fleets** (e.g. m6g.xlarge), YARN | `initialCapacity` / `maximumCapacity` in vCPU/GB, pre-initialised workers |
 | `mem_limit: 2500m` | YARN container size + `spark.executor.memoryOverhead`; "killed by YARN for exceeding memory limits" | executor size limits per worker |
 | no spot | **spot** task nodes / instance fleets with allocation strategies; core nodes on-demand (HDFS) | n/a (AWS manages capacity) |
