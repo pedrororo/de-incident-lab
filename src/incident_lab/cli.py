@@ -29,6 +29,11 @@ INCIDENTS: dict[str, tuple[str, str, str]] = {
     "17": ("model-scd2-overlap-gaps", "modeling", "make model-report"),
     "18": ("model-obt-grain-mix", "modeling", "make model-report"),
     "19": ("model-normalization-skills", "modeling", "make model-report"),
+    "20": ("snowflake-merge-stream-duplicates", "warehouse", "make sf-report  # or make sf-duckdb"),
+    "21": ("snowflake-variant-schema-drift", "warehouse", "make sf-report"),
+    "22": ("snowflake-warehouse-cost-spike", "warehouse", "make sf-cost"),
+    "23": ("snowflake-late-data-watermark", "warehouse", "make sf-report"),
+    "24": ("snowflake-time-travel-governance", "warehouse", "make sf-report"),
 }
 
 

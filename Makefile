@@ -18,7 +18,8 @@ TOPIC := job-postings-raw
 	up-kafka up-airflow up-airflow-docker up-lake down nuke ps stats \
 	topics produce consume consume-crash consume-bronze lag partitions dlq replay sink-count \
 	airflow-pool airflow-dags glue-silver silver-count lake-init lake-files \
-	spark-stream spark-gold query cost-report model-report
+	spark-stream spark-gold query cost-report model-report \
+	sf-report sf-cost sf-duckdb
 
 help: ## show this help
 	@grep -hE '^[a-zA-Z0-9_%-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -62,6 +63,16 @@ cost-report: ## incident 14: Glue vs EMR monthly cost
 
 model-report: ## incidents 15-19: the "dashboard numbers" of the jobs model
 	PYTHONPATH=src $(PY) -m incident_lab.reports model
+
+# ---------- Snowflake-style warehouse (20-24): no Docker, no account ------------------
+sf-report: ## incidents 20-24: one line per incident, broken or fixed per flag
+	PYTHONPATH=src $(PY) -m incident_lab.reports warehouse
+
+sf-cost: ## incident 22: credits from a QUERY_HISTORY CSV (CSV=... for your own export)
+	PYTHONPATH=src $(PY) -m incident_lab.snowflake.credits $(if $(CSV),--csv $(CSV))
+
+sf-duckdb: ## incidents 20/21/23/24 on DuckDB, broken vs fixed (needs duckdb in .venv)
+	PYTHONPATH=src $(PY) -m incident_lab.runtime.warehouse_duckdb
 
 # ---------- stacks (pick ONE profile at a time on a 16 GB laptop) ----------------------
 up-kafka: prep ## kafka + s3 lake (~1.2 GB)
