@@ -457,7 +457,7 @@ Lab: [`incidents/20-snowflake-merge-stream-duplicates`](../incidents/20-snowflak
 4. Repair with a dedup CTAS + `SWAP WITH`; prevent with a `unique` test on every merge key.
 5. Same rule in Delta (`MERGE` fails on multiple matches) and dbt snapshots.
 
-**STAR skeleton:**
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
 
 - **S**ituation: After onboarding a new ATS, open postings jumped ~40%; the next task run failed with 'Duplicate row detected'.
 - **T**ask: Correct the dimension and make the stream-to-dimension merge safe.
@@ -489,7 +489,7 @@ Lab: [`incidents/21-snowflake-variant-schema-drift`](../incidents/21-snowflake-v
    at ingestion (schema registry / JSON schema) - same story as Kafka incident 04.
 5. Trade-off: schema-on-read gives agility; the contract must still live somewhere - in the typed layer.
 
-**STAR skeleton:**
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
 
 - **S**ituation: One ATS changed `salary` from a number to an object; every dashboard on the postings view failed.
 - **T**ask: Restore dashboards without losing the drifted rows, and stop recurrence.
@@ -524,7 +524,7 @@ Lab: [`incidents/22-snowflake-warehouse-cost-spike`](../incidents/22-snowflake-w
    non-sargable filters, cluster only large, frequently filtered tables (reclustering costs credits).
 5. Diagnose from `WAREHOUSE_METERING_HISTORY` (what was billed) and `QUERY_HISTORY` (why).
 
-**STAR skeleton:**
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
 
 - **S**ituation: A day cost ~5x normal (114.6 vs 23.5 credits); a 5 h runaway query on a warehouse that never suspended.
 - **T**ask: Explain the bill, stop the bleeding, make it impossible to repeat.
@@ -557,7 +557,7 @@ Lab: [`incidents/23-snowflake-late-data-watermark`](../incidents/23-snowflake-la
 5. Streaming analogue: Spark watermarks bound state and drop data later than the watermark - same
    trade-off between completeness, latency and cost.
 
-**STAR skeleton:**
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
 
 - **S**ituation: An incremental fact table was ~14% short for one source; every run was green.
 - **T**ask: Recover the rows and make the model complete by design.
@@ -592,7 +592,7 @@ Lab: [`incidents/24-snowflake-time-travel-governance`](../incidents/24-snowflake
    tag-based masking. Masking applies to admins too unless the policy says otherwise.
 5. Raw data must stay replayable: Time Travel is a safety net, not a backup strategy.
 
-**STAR skeleton:**
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
 
 - **S**ituation: An analyst deleted 34% of a production snapshot table on Friday; noticed Monday.
 - **T**ask: Restore the rows and close the access gap.
