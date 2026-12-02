@@ -15,7 +15,7 @@ data. Share of data engineer postings whose description mentions each skill (mat
 | Snowflake | 28% | **no** |
 | Airflow | 28% | yes, incidents 06–09 |
 | Kafka | 19% | yes, incidents 01–05 |
-| LLM / GenAI | 16.5% | no (see job-market-lab) |
+| LLM / GenAI | 16.5% | no |
 | Vector DB / embeddings | 7% | no |
 | RAG | 6% | no |
 
@@ -65,5 +65,4 @@ then the README's two-week order.
 
 ## 5. Related
 
-- [remote-jobs-pipeline](https://github.com/pedrororo/remote-jobs-pipeline): where the job-posting data comes from.
-- [job-market-lab](https://github.com/pedrororo/job-market-lab): the skill-demand numbers and the retrieval (RAG) work.
+- [jobs-index-showcase](https://github.com/pedrororo/jobs-index-showcase): public case study of the pipeline the job-posting data comes from (sample on fake data).
