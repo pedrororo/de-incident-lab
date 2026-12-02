@@ -1,5 +1,7 @@
 # de-incident-lab - break it on purpose
 
+[![tests](https://github.com/pedrororo/de-incident-lab/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/pedrororo/de-incident-lab/actions/workflows/tests.yml)
+
 A local, free, laptop-sized lab for data-engineering interviews (Kafka, Airflow, AWS Glue, AWS EMR,
 data modeling). Each exercise **injects a realistic production incident** into a small but real
 pipeline over job-posting data; you diagnose it with the real tooling, fix it, and add the
