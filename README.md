@@ -9,7 +9,8 @@ guardrail test that would have caught it. Every incident ends with the senior lo
 
 **detect -> diagnose -> fix -> validate -> prevent -> communicate** (a short
 [postmortem](docs/postmortem_template.md)), and maps to the interview questions it prepares you for
-([interview map](docs/interview_map.md)).
+([interview map](docs/interview_map.md)). [docs/ROADMAP.md](docs/ROADMAP.md) explains why these
+tools were chosen, has a practice log and lists the next modules (Snowflake, Databricks).
 
 Why: "I know Kafka/Glue/EMR" is cheap. "Here is the duplicate-delivery incident I reproduced, the
 offsets that prove it, the idempotent sink that fixed it and the test that guards it" is a senior answer.
