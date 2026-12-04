@@ -3,14 +3,14 @@
 [![tests](https://github.com/pedrororo/de-incident-lab/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/pedrororo/de-incident-lab/actions/workflows/tests.yml)
 
 A local, free, laptop-sized lab for data-engineering interviews (Kafka, Airflow, AWS Glue, AWS EMR,
-data modeling). Each exercise **injects a realistic production incident** into a small but real
+data modeling, Snowflake-style warehousing). Each exercise **injects a realistic production incident** into a small but real
 pipeline over job-posting data; you diagnose it with the real tooling, fix it, and add the
 guardrail test that would have caught it. Every incident ends with the senior loop:
 
 **detect -> diagnose -> fix -> validate -> prevent -> communicate** (a short
 [postmortem](docs/postmortem_template.md)), and maps to the interview questions it prepares you for
 ([interview map](docs/interview_map.md)). [docs/ROADMAP.md](docs/ROADMAP.md) explains why these
-tools were chosen, has a practice log and lists the next modules (Snowflake, Databricks).
+tools were chosen, has a practice log and lists the next modules (Databricks, streaming to a lakehouse).
 
 Why: "I know Kafka/Glue/EMR" is cheap. "Here is the duplicate-delivery incident I reproduced, the
 offsets that prove it, the idempotent sink that fixed it and the test that guards it" is a senior answer.
@@ -53,6 +53,7 @@ flowchart LR
 | EMR (Serverless) | `apache/spark:3.5.3-python3`, `local[2]` | EMR 7.x = Spark 3.5; concept map in [docs/glue_vs_emr.md](docs/glue_vs_emr.md) |
 | MWAA | `apache/airflow:2.10.3` LocalExecutor + Postgres 16 | one container runs scheduler + webserver |
 | Athena | DuckDB (`make query`) | same SQL over `read_parquet('s3://lake/...')` |
+| Snowflake (not AWS) | SQLite in the tests, DuckDB in `make sf-duckdb` | `QUALIFY`, `MERGE`, `VARIANT`, Time Travel, credits; real-Snowflake SQL + trial steps in [docs/snowflake_trial.md](docs/snowflake_trial.md) |
 
 Data: a deterministic generator (`incident_lab.generator`) of postings shaped like the Jobs Index
 (`job_id, company, title, location, workplace, posted_at, first_seen_at, last_seen_at, source,
@@ -61,9 +62,10 @@ salary` + `skills`). Fictional companies, no personal data, same seed = same byt
 ## Quick start
 
 ```bash
-make dev && make test          # 96 guardrail tests, no Docker, < 2 s
+make dev && make test          # 124 guardrail tests, no Docker, < 2 s
 make list                      # the incident catalogue
 make model-report cost-report  # incidents 14-19 need no containers at all
+make sf-report sf-cost         # incidents 20-24 (Snowflake-style) need no containers or account
 
 make up-kafka                  # kafka + s3 (~1.2 GB RAM)
 make produce && make consume && make sink-count
@@ -79,7 +81,8 @@ only - see `.env.example`). Glue/Spark jobs run on demand: `make spark-stream`, 
 
 | Profile / command | Services | Approx. RAM | Images to pull |
 |---|---|---|---|
-| `make test`, `make model-report`, `make cost-report` | none | ~50 MB | none |
+| `make test`, `make model-report`, `make cost-report`, `make sf-report`, `make sf-cost` | none | ~50 MB | none |
+| `make sf-duckdb` | none (needs `.venv/bin/pip install duckdb==1.1.3`, the app-image version) | ~100 MB | none |
 | `make up-kafka` | kafka, s3 (+ app on demand) | ~1.2 GB | kafka 380 MB, minio 290 MB, app build 230 MB |
 | `make up-airflow` | postgres, airflow, s3 | ~2.5 GB | airflow ~1.5 GB |
 | `make up-lake` + `make glue-silver` | s3 + glue (on demand) | ~3.5 GB | glue **~5 GB** |
@@ -111,11 +114,22 @@ only - see `.env.example`). Glue/Spark jobs run on demand: `make spark-stream`, 
 | [17](incidents/17-model-scd2-overlap-gaps/README.md) | SCD2 overlaps and gaps | Data modeling | SCD types, as-of queries, MERGE |
 | [18](incidents/18-model-obt-grain-mix/README.md) | OBT mixing grains | Data modeling | star schema vs OBT, snapshot facts |
 | [19](incidents/19-model-normalization-skills/README.md) | Skills as a delimited string | Data modeling | normal forms, many-to-many |
+| [20](incidents/20-snowflake-merge-stream-duplicates/README.md) | `MERGE` from a stream inserts duplicates | Snowflake | streams, deterministic MERGE, `QUALIFY` dedup |
+| [21](incidents/21-snowflake-variant-schema-drift/README.md) | `VARIANT` schema drift breaks a flattened view | Snowflake | semi-structured data, `TRY_` casts, quarantine + alert |
+| [22](incidents/22-snowflake-warehouse-cost-spike/README.md) | Runaway query on a warehouse that never suspends | Snowflake | credits, auto-suspend, resource monitors, clustering |
+| [23](incidents/23-snowflake-late-data-watermark/README.md) | Late data missed by a watermark incremental model | Snowflake, dbt | lookback window, idempotent MERGE, reconciliation |
+| [24](incidents/24-snowflake-time-travel-governance/README.md) | Accidental `DELETE` + Time Travel recovery | Snowflake | Time Travel, retention, RBAC, masking policies |
 
 Cross-cutting themes the user asked to emphasise and where they live: **exactly-once vs
 at-least-once** (01, 03, Spark checkpoint in `stream_to_bronze.py`), **schema evolution** (04),
-**backfills** (06, 07, 10), **why Glue AND EMR** (14 + [docs/glue_vs_emr.md](docs/glue_vs_emr.md)),
-**ER modeling** (15-19 + [docs/data_model.md](docs/data_model.md)).
+**backfills** (06, 07, 10, 23), **why Glue AND EMR** (14 + [docs/glue_vs_emr.md](docs/glue_vs_emr.md)),
+**ER modeling** (15-19 + [docs/data_model.md](docs/data_model.md)), **idempotent MERGE** (07, 17, 20, 23),
+**cost control** (14, 22), **Snowflake** (20-24 + [docs/snowflake_trial.md](docs/snowflake_trial.md)).
+
+Incidents 20-24 have no containers: their `break-NN` flag changes what `make sf-report` / `make sf-cost`
+compute (like 14-19), `make sf-duckdb` replays 20/21/23/24 on DuckDB, and
+[`warehouse/snowflake/`](warehouse/snowflake/) holds the same scenarios in Snowflake SQL for a trial account.
+Incident 22 has a filled [example postmortem](incidents/22-snowflake-warehouse-cost-spike/solution/POSTMORTEM.md).
 
 ## How an incident works
 
@@ -127,7 +141,7 @@ at-least-once** (01, 03, Spark checkpoint in `stream_to_bronze.py`), **schema ev
 5. The guardrail lives in `tests/` and runs without Docker. `make reset-NN` restores the reference fix.
 6. Fill the postmortem template; practise the STAR answer from `docs/interview_map.md`.
 
-## Suggested 2-week practice order (~1.5 h/day)
+## Suggested 2-week practice order (~1.5 h/day, + 2 days for Snowflake)
 
 | Day | Do | Why first |
 |---|---|---|
@@ -145,21 +159,25 @@ at-least-once** (01, 03, Spark checkpoint in `stream_to_bronze.py`), **schema ev
 | 12 | Run `jobs_lakehouse_daily` end to end; explain the architecture diagram aloud | system-design round |
 | 13 | Optional `aws/` on a sandbox account (budget alarm first, destroy same day) | real console screenshots for stories |
 | 14 | Mock interview from `docs/interview_map.md`: 90 s per STAR, EN + PT | delivery |
+| 15 | Snowflake module: 20 MERGE duplicates + 23 late data (`make sf-report`, `make sf-duckdb`) | MERGE/incremental questions, builds on 07 |
+| 16 | 21 VARIANT drift, 22 cost spike (read the example postmortem), 24 Time Travel + grants | cost and governance questions; optional trial run |
 
 ## Repository layout
 
 ```
 src/incident_lab/        stdlib-only logic for every incident + guardrail (tested)
-  runtime/               producer, consumer, S3 helper, DuckDB query (need containers)
+  runtime/               producer, consumer, S3 helper, DuckDB query (need containers); warehouse_duckdb (20-24, local)
   modeling/              surrogate keys, SCD2, grain, normalisation, ER loader
+  snowflake/             incidents 20-24: stream MERGE, VARIANT drift, credits model, incremental, Time Travel
 dags/                    jobs_lakehouse_daily (pipeline), jobs_daily_ingest, sensor/pool, BRT report
 glue_jobs/               bronze_to_silver.py (Glue 4.0, DynamicFrames, emulated bookmarks)
 spark_jobs/              stream_to_bronze.py, gold_skills.py (EMR stand-ins)
 models/jobs_model.sql    ER model DDL
 incidents/NN-*/          README + solution/SOLUTION.md per incident
 tests/                   pytest guardrails (no Docker)
-docs/                    postmortem template, interview map, data model, Glue vs EMR
+docs/                    postmortem template, interview map, data model, Glue vs EMR, Snowflake trial
 aws/                     optional Terraform: S3 + Glue + EMR Serverless + budget alarm
+warehouse/               query_history_sample.csv (22) + snowflake/*.sql for a trial account
 ```
 
 ## Verification status
@@ -168,7 +186,9 @@ Kept honest on purpose:
 
 | What | Status |
 |---|---|
-| `pytest` (96 pure-Python guardrails) + `ruff check .` | pass, no Docker |
+| `pytest` (124 pure-Python guardrails) + `ruff check .` | pass, no Docker |
+| Snowflake module: `make sf-report` / `make sf-cost` (stdlib), `make sf-duckdb` (DuckDB 1.1.3, local venv) | executed locally |
+| `warehouse/snowflake/*.sql` on a real Snowflake account | **not executed** (no account; written from the docs) |
 | `docker compose config` (+ `docker-compose.dockerop.yml` override) | valid |
 | Kafka profile: produce/consume, 01 crash+replay (1000 events -> 1500 rows in the append sink, 500 in the upsert sink), 02 rebalance storm (8 `MAXPOLL` evictions, lag left behind), 03 DLQ with headers, 04 drift to DLQ, 05 spray partitioning (608 ordering violations -> 0) | executed locally |
 | Spark: `stream_to_bronze.py` Kafka -> MinIO (s3a, checkpoint), `gold_skills.py` fixed / 12 (OOM at `AMPLIFY=100`) / 13 (989 vs 30 partitions); DuckDB `make query` over MinIO | executed locally (silver built by a throwaway Spark shim, not by the Glue job) |

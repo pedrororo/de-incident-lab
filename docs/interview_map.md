@@ -25,6 +25,11 @@ Practise saying the one-liner in English and in Portuguese. Target: 90 seconds p
 | [17](#17) | Explain SCD types 1, 2, 3 (and 4/6). When do you use type 2? | SCD2 invariants: no gaps, no overlaps, exactly one current row. |
 | [18](#18) | Star schema vs snowflake vs One Big Table - trade-offs? | OBTs are fine if the grain is declared and metrics are centralised. |
 | [19](#19) | Explain 1NF/2NF/3NF with an example. When do you denormalise? | Delimited lists violate 1NF; use a bridge table. |
+| [20](#20) | Why can a Snowflake `MERGE` from a stream insert duplicates or fail with 'Duplicate row detected'? | The `USING` side must be unique on the merge key: `QUALIFY ROW_NUMBER() = 1` first. |
+| [21](#21) | How do you handle semi-structured data and schema drift in Snowflake? | `TRY_` casts + known-shape branches, quarantine what fails the contract, alert on drift. |
+| [22](#22) | How does Snowflake bill compute, and how do you keep it under control? | You pay while the warehouse runs, not while queries run: auto-suspend, timeouts, resource monitors. |
+| [23](#23) | How do you handle late-arriving data in an incremental model? | Lookback window + idempotent MERGE, plus a reconciliation for what is later than the window. |
+| [24](#24) | How would you recover rows someone deleted in Snowflake, and how do you stop it happening? | `BEFORE(STATEMENT => id)` inside retention; least-privilege roles so it cannot happen. |
 
 <a id="01"></a>
 ## 01 - Duplicate delivery (at-least-once without an idempotent sink)
@@ -429,3 +434,171 @@ Lab: [`incidents/19-model-normalization-skills`](../incidents/19-model-normaliza
 **Bridge to your experience:** Arrays in Delta are OK for storage; analytics still want a canonical dimension.
 
 **One-liner:** Delimited lists violate 1NF; use a bridge table.
+
+<a id="20"></a>
+## 20 - MERGE from a stream produces duplicates
+
+Lab: [`incidents/20-snowflake-merge-stream-duplicates`](../incidents/20-snowflake-merge-stream-duplicates/README.md)
+
+**Questions:**
+- How do Snowflake streams and tasks work? What happens to the stream offset when a DML reads it?
+- Why can a `MERGE` insert duplicates or fail with 'Duplicate row detected'? How do you make it deterministic?
+- How do you implement CDC / upserts into a dimension in Snowflake (or Delta)?
+
+**Senior answer outline:**
+1. A stream is a change-tracking offset on a table; reading it in a DML inside a transaction advances
+   the offset, so a batch holds *all* changes since the last consumption - several per key is normal.
+2. `MERGE` matches each source row against the target as of statement start. New key with 3 versions
+   -> 3 NOT MATCHED inserts. Existing key -> several updates of one row: nondeterministic, which
+   Snowflake rejects by default (`ERROR_ON_NONDETERMINISTIC_MERGE`). Never turn that off to "fix" it.
+3. Fix at the source of the merge: `QUALIFY ROW_NUMBER() OVER (PARTITION BY key ORDER BY updated_at DESC, seq DESC) = 1`,
+   a deterministic tie-breaker, and `WHEN MATCHED AND s.updated_at >= t.updated_at` so late or replayed
+   older versions cannot win. Handle deletes via `METADATA$ACTION`.
+4. Repair with a dedup CTAS + `SWAP WITH`; prevent with a `unique` test on every merge key.
+5. Same rule in Delta (`MERGE` fails on multiple matches) and dbt snapshots.
+
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
+
+- **S**ituation: After onboarding a new ATS, open postings jumped ~40%; the next task run failed with 'Duplicate row detected'.
+- **T**ask: Correct the dimension and make the stream-to-dimension merge safe.
+- **A**ction: Showed multiple versions per key in one stream batch; added `QUALIFY` latest-version dedup and a version guard; rebuilt the table with a swap; added uniqueness tests.
+- **R**esult: Counts reconciled; replays are no-ops; the error setting stays on as a tripwire.
+
+**Bridge to your experience:** Delta `MERGE` + Auto Loader CDC: the same 'dedupe the micro-batch before merging' rule (`foreachBatch` + `row_number`).
+
+**One-liner:** The `USING` side must be unique on the merge key: `QUALIFY ROW_NUMBER() = 1` first.
+
+<a id="21"></a>
+## 21 - VARIANT/JSON schema drift breaks a flattened view
+
+Lab: [`incidents/21-snowflake-variant-schema-drift`](../incidents/21-snowflake-variant-schema-drift/README.md)
+
+**Questions:**
+- How do you handle semi-structured data and schema evolution in Snowflake?
+- Schema-on-read vs schema-on-write: where do you enforce the contract?
+- How do you stop one bad source from breaking every consumer?
+
+**Senior answer outline:**
+1. Land raw JSON as `VARIANT` (cheap, lossless, replayable); flatten in a typed layer.
+2. Hard casts (`::number`) fail the *whole query* on one bad value: availability of every consumer
+   depends on the worst source. Use `TRY_` functions, `IS_OBJECT`/`TYPEOF` branches for known shapes,
+   `COALESCE` over field aliases.
+3. Tolerance alone hides drift: pair it with a contract flag, a quarantine table (raw payload + reason),
+   and alerts on quarantine share and on new keys (`FLATTEN`). Notify the source owner.
+4. Version breaking changes (new field, not a changed type) and, where you own the producer, validate
+   at ingestion (schema registry / JSON schema) - same story as Kafka incident 04.
+5. Trade-off: schema-on-read gives agility; the contract must still live somewhere - in the typed layer.
+
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
+
+- **S**ituation: One ATS changed `salary` from a number to an object; every dashboard on the postings view failed.
+- **T**ask: Restore dashboards without losing the drifted rows, and stop recurrence.
+- **A**ction: Found the drift with `TYPEOF` + `FLATTEN`; rewrote the view with tolerant extraction; added quarantine + drift alerts; agreed a change process with the source owner.
+- **R**esult: Dashboards back in N min; drifted rows recovered once mapped; drift now alerts before users notice.
+
+**Bridge to your experience:** Databricks: Auto Loader `rescuedDataColumn` + schema evolution modes, Delta constraints.
+
+**One-liner:** `TRY_` casts + known-shape branches, quarantine what fails the contract, alert on drift.
+
+<a id="22"></a>
+## 22 - Warehouse cost spike: runaway query, no auto-suspend
+
+Lab: [`incidents/22-snowflake-warehouse-cost-spike`](../incidents/22-snowflake-warehouse-cost-spike/README.md) - filled postmortem: [POSTMORTEM.md](../incidents/22-snowflake-warehouse-cost-spike/solution/POSTMORTEM.md)
+
+**Questions:**
+- How does Snowflake bill compute and storage? How do you control cost?
+- Scale up vs scale out (multi-cluster) - when do you use which?
+- What are micro-partitions and clustering keys? When is clustering worth paying for?
+
+**Senior answer outline:**
+1. Compute = credits/hour by size (XS 1, doubling per size), per second while *running*, 60 s minimum
+   per resume. Storage is billed separately (and includes Time Travel / Fail-safe bytes); cloud services
+   only above 10% of daily compute.
+2. Idle time costs like busy time: `AUTO_SUSPEND` 60 s for ETL/ad hoc, a few minutes for BI (cache);
+   `STATEMENT_TIMEOUT_IN_SECONDS` (default two days!) per warehouse; resource monitors with
+   NOTIFY/SUSPEND triggers; separate warehouses per workload for attribution.
+3. Scale up for one slow, big query (more memory, less spilling); scale out (multi-cluster) for many
+   concurrent queries queueing. Bigger is not always more expensive: 2x size at half the time costs the same.
+4. Pruning: micro-partitions keep min/max per column; filters on clustered columns skip partitions.
+   Check `PARTITIONS_SCANNED/PARTITIONS_TOTAL` and `SYSTEM$CLUSTERING_INFORMATION`; first rewrite
+   non-sargable filters, cluster only large, frequently filtered tables (reclustering costs credits).
+5. Diagnose from `WAREHOUSE_METERING_HISTORY` (what was billed) and `QUERY_HISTORY` (why).
+
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
+
+- **S**ituation: A day cost ~5x normal (114.6 vs 23.5 credits); a 5 h runaway query on a warehouse that never suspended.
+- **T**ask: Explain the bill, stop the bleeding, make it impossible to repeat.
+- **A**ction: Rebuilt billed vs busy time from `QUERY_HISTORY` (58% idle); auto-suspend 60 s, 1 h statement timeout, resource monitors, warehouse config in code with a lint; fixed pruning on the dashboard query.
+- **R**esult: Back to ~23.5 credits/day; caps alert at 75% and suspend at 100%.
+
+**Bridge to your experience:** Databricks: auto-termination, cluster policies, jobs vs all-purpose compute, budgets; incident 14 for Glue vs EMR.
+
+**One-liner:** You pay while the warehouse runs, not while queries run: auto-suspend, timeouts, resource monitors.
+
+<a id="23"></a>
+## 23 - Late-arriving data misses a watermark-based incremental model
+
+Lab: [`incidents/23-snowflake-late-data-watermark`](../incidents/23-snowflake-late-data-watermark/README.md)
+
+**Questions:**
+- How do you handle late-arriving data in incremental pipelines?
+- How do dbt incremental models work (`is_incremental()`, `unique_key`, strategies)? What can go wrong?
+- Event time vs processing time; watermarks in batch and in streaming.
+
+**Senior answer outline:**
+1. An event-time high-water mark assumes rows arrive in order. They do not: retries, batched sources,
+   ingestion backlogs. Rows older than the mark when they land are skipped forever, and nothing fails.
+2. Prefer a watermark on *load/processing* time (`loaded_at`, stream offsets) when you have it; with
+   event time, add a lookback sized from the observed lateness distribution (p99 + margin).
+3. A lookback re-reads rows, so the write must be idempotent: `MERGE` / dbt `unique_key` +
+   `merge` or `delete+insert`. Lookback + append = duplicates.
+4. Rows later than the window: reconciliation per event day (source vs model) + periodic full refresh or
+   bounded backfill of affected partitions - safe because the write is idempotent (incident 07).
+5. Streaming analogue: Spark watermarks bound state and drop data later than the watermark - same
+   trade-off between completeness, latency and cost.
+
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
+
+- **S**ituation: An incremental fact table was ~14% short for one source; every run was green.
+- **T**ask: Recover the rows and make the model complete by design.
+- **A**ction: Compared `event_time` vs `loaded_at` on missing rows; added a 3 h lookback sized from p99 lateness, switched to MERGE on `event_id`, backfilled affected days, added a reconciliation alert.
+- **R**esult: Model matches a full recompute; reruns are no-ops; late sources alert.
+
+**Bridge to your experience:** dbt incremental models on Databricks/Snowflake; Delta `MERGE`; Spark Structured Streaming watermarks.
+
+**One-liner:** Lookback window + idempotent MERGE, plus a reconciliation for what is later than the window.
+
+<a id="24"></a>
+## 24 - Accidental DELETE recovered with Time Travel (+ roles, grants, masking)
+
+Lab: [`incidents/24-snowflake-time-travel-governance`](../incidents/24-snowflake-time-travel-governance/README.md)
+
+**Questions:**
+- What is Time Travel / Fail-safe in Snowflake and how would you recover a deleted table or rows?
+- How do you design roles and grants in Snowflake (RBAC, role hierarchy, future grants)?
+- How do you protect PII: masking policies, row access policies, secure views?
+
+**Senior answer outline:**
+1. Every DML creates new micro-partitions; old versions are kept for `DATA_RETENTION_TIME_IN_DAYS`
+   (default 1, up to 90 on Enterprise, max 1 for transient). Then 7 days of Fail-safe, recoverable only
+   by Snowflake Support. Retention costs storage - set it per table by criticality.
+2. Recovery: find the statement in `QUERY_HISTORY`; `SELECT ... BEFORE(STATEMENT => id)` to inspect;
+   `INSERT ... SELECT ... BEFORE(...) EXCEPT SELECT ...` (idempotent) or `CLONE ... BEFORE(...)` and
+   swap; `UNDROP` for dropped objects. Communicate before and after.
+3. Root cause is access, not the typo: RBAC with functional roles (read / transform / admin) granted
+   up a hierarchy to `SYSADMIN`, `GRANT SELECT` + future grants for readers, DML only for pipeline
+   roles, `SECURITYADMIN` manages grants, everything in Terraform. Humans experiment in zero-copy clones.
+4. PII: masking policies (column, per role, with `IS_ROLE_IN_SESSION`), row access policies, tags +
+   tag-based masking. Masking applies to admins too unless the policy says otherwise.
+5. Raw data must stay replayable: Time Travel is a safety net, not a backup strategy.
+
+**STAR skeleton (lab scenario: tell it as practice-lab work, never as employer experience):**
+
+- **S**ituation: An analyst deleted 34% of a production snapshot table on Friday; noticed Monday.
+- **T**ask: Restore the rows and close the access gap.
+- **A**ction: Found the DELETE in `QUERY_HISTORY`; restored with `BEFORE(STATEMENT)` + `EXCEPT` (7-day retention); replaced `GRANT ALL` with least-privilege functional roles and future grants; added a salary masking policy and retention/grant lints.
+- **R**esult: Full recovery in 15 min; read-only roles cannot change data; PII masked by role.
+
+**Bridge to your experience:** Delta time travel (`RESTORE TABLE ... TO VERSION AS OF`), Unity Catalog grants and column masks.
+
+**One-liner:** `BEFORE(STATEMENT => id)` inside retention; least-privilege roles so it cannot happen.

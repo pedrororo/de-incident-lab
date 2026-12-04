@@ -12,15 +12,15 @@ data. Share of data engineer postings whose description mentions each skill (mat
 | Skill | Share | Covered here |
 | --- | --- | --- |
 | Databricks | 36% | no (Spark only) |
-| Snowflake | 28% | **no** |
+| Snowflake | 28% | yes, incidents 20–24 (local stand-ins; optional trial) |
 | Airflow | 28% | yes, incidents 06–09 |
 | Kafka | 19% | yes, incidents 01–05 |
 | LLM / GenAI | 16.5% | no |
 | Vector DB / embeddings | 7% | no |
 | RAG | 6% | no |
 
-Reading: Kafka and Airflow are covered and come first in practice. Databricks and Snowflake are the
-biggest gaps (section 4).
+Reading: Kafka and Airflow are covered and come first in practice. Snowflake is covered by
+incidents 20–24 since 2026-11-29; Databricks is now the biggest gap (section 4).
 
 ## 2. The method for every incident
 
@@ -53,12 +53,18 @@ then the README's two-week order.
 | 09 | Airflow UTC vs BRT | | | | | |
 | 10–14 | Glue / Spark | | | | | |
 | 15–19 | Data modeling | | | | | |
+| 20 | Snowflake MERGE from a stream duplicates | | | | | |
+| 21 | Snowflake VARIANT schema drift | | | | | |
+| 22 | Snowflake warehouse cost spike | | | example filled | | rewrite POSTMORTEM.md with your own numbers |
+| 23 | Snowflake late data + watermark | | | | | |
+| 24 | Snowflake Time Travel + governance | | | | | |
 
 ## 4. Gaps and next modules
 
 | Module | Idea | Why |
 | --- | --- | --- |
-| **Snowflake** | 3–4 incidents on a free trial account or a local SQL stand-in: warehouse left running (cost), `COPY INTO` reloading files, clustering vs pruning, time travel to undo a bad `MERGE` | 28% of postings, nothing here yet |
+| Snowflake, done | Incidents 20–24: stream `MERGE` duplicates, `VARIANT` drift, warehouse cost spike, late data vs watermark, Time Travel + RBAC/masking. SQLite/DuckDB stand-ins, real SQL in `warehouse/snowflake/` | 28% of postings |
+| Snowflake, next | Run `warehouse/snowflake/*.sql` on a trial ([snowflake_trial.md](snowflake_trial.md)) and record real error codes; possible extra incidents: `COPY INTO` reloading files (load metadata, `FORCE`), Snowpipe backlog, dynamic tables lag | turn stand-in stories into real ones |
 | **Databricks** | Port incidents 07, 12 and 17 to Delta: `MERGE` idempotency, AQE/skew, SCD2 with Delta history | 36% of postings; the pipeline repo already runs dbt models on Databricks |
 | Streaming to lakehouse | Kafka → Delta/Iceberg with exactly-once checkpoints | Links the Kafka and lake tracks |
 | Verification | Run the Glue 4.0 image and incidents 06/08 in a live scheduler (marked "not executed" in the README) | Keep the verification table honest |
