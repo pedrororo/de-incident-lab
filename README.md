@@ -1,9 +1,11 @@
 # de-incident-lab - break it on purpose
 
 [![tests](https://github.com/pedrororo/de-incident-lab/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/pedrororo/de-incident-lab/actions/workflows/tests.yml)
+CI runs the 124 pure-Python guardrail tests and `ruff`; the Kafka, Spark and Airflow paths were run
+locally (see [Verification status](#verification-status)).
 
-A local, free, laptop-sized lab for data-engineering interviews (Kafka, Airflow, AWS Glue, AWS EMR,
-data modeling, Snowflake-style warehousing). Each exercise **injects a realistic production incident** into a small but real
+A local, free, laptop-sized lab that reproduces 24 production data-engineering incidents (Kafka,
+Airflow, AWS Glue, AWS EMR, data modeling, Snowflake-style warehousing). Each exercise **injects a realistic production incident** into a small but real
 pipeline over job-posting data; you diagnose it with the real tooling, fix it, and add the
 guardrail test that would have caught it. Every incident ends with the senior loop:
 
@@ -15,9 +17,16 @@ tools were chosen, has a practice log and lists the next modules (Databricks, st
 Why: "I know Kafka/Glue/EMR" is cheap. "Here is the duplicate-delivery incident I reproduced, the
 offsets that prove it, the idempotent sink that fixed it and the test that guards it" is a senior answer.
 
+**Example: [incident 01](incidents/01-kafka-duplicate-delivery/README.md).** A consumer restarts
+mid-batch, before committing its offsets, and Kafka redelivers the uncommitted tail into an
+append-only serving table: 1,000 events end up as 1,500 rows for 500 postings, and "new jobs today"
+jumps. The fix is an idempotent sink (primary key on the posting id, an upsert that keeps the newest
+version), which keeps exactly 500 rows through the same crash and replay. The guardrail tests
+(`tests/test_streaming.py::test_01_*`) fail on the append sink and pass on the upsert.
+
 ## Architecture
 
-The pipeline is the one agreed in the design discussion: Kafka -> Spark Structured Streaming (EMR)
+The pipeline: Kafka -> Spark Structured Streaming (EMR)
 -> bronze -> Airflow daily: Glue crawler/catalog -> Glue ETL -> silver -> EMR Spark -> gold -> DQ ->
 Athena/DuckDB. Local by default; [`aws/`](aws/README.md) runs the same DAG against real Glue + EMR Serverless.
 
@@ -120,7 +129,7 @@ only - see `.env.example`). Glue/Spark jobs run on demand: `make spark-stream`, 
 | [23](incidents/23-snowflake-late-data-watermark/README.md) | Late data missed by a watermark incremental model | Snowflake, dbt | lookback window, idempotent MERGE, reconciliation |
 | [24](incidents/24-snowflake-time-travel-governance/README.md) | Accidental `DELETE` + Time Travel recovery | Snowflake | Time Travel, retention, RBAC, masking policies |
 
-Cross-cutting themes the user asked to emphasise and where they live: **exactly-once vs
+Cross-cutting themes and where they live: **exactly-once vs
 at-least-once** (01, 03, Spark checkpoint in `stream_to_bronze.py`), **schema evolution** (04),
 **backfills** (06, 07, 10, 23), **why Glue AND EMR** (14 + [docs/glue_vs_emr.md](docs/glue_vs_emr.md)),
 **ER modeling** (15-19 + [docs/data_model.md](docs/data_model.md)), **idempotent MERGE** (07, 17, 20, 23),
@@ -194,3 +203,7 @@ Kept honest on purpose:
 | Spark: `stream_to_bronze.py` Kafka -> MinIO (s3a, checkpoint), `gold_skills.py` fixed / 12 (OOM at `AMPLIFY=100`) / 13 (989 vs 30 partitions); DuckDB `make query` over MinIO | executed locally (silver built by a throwaway Spark shim, not by the Glue job) |
 | Airflow: all DAGs parse in `apache/airflow:2.10.3` (local, broken-flag, docker-operator and `LAB_TARGET=aws` modes); `dags test` for 07 (186 vs 93 rows, fixed -> 93) and 09 (03:00 vs 06:00 BRT) | executed locally |
 | Glue job in the Glue 4.0 image, 06/08 in a live scheduler, DockerOperator path, Terraform | **not executed** (5 GB image / needs a live scheduler / no Terraform or AWS here) |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The data is synthetic: fictional companies, no personal data.
